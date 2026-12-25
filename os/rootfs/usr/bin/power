@@ -1,0 +1,8 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# power off | power restart: works for anyone using the computer, without a password.
+case $1 in
+    off|restart) echo "$1" > /run/power ;;
+    *) echo "Use: power off, or power restart"; exit 2 ;;
+esac

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# Lock the screen. Everything keeps running behind it.
+exec python3 /usr/lib/debloat/lockscreen.py

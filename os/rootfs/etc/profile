@@ -1,0 +1,30 @@
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+if [ "$(id -u)" = 0 ]; then colour=91; else colour=94; fi   # red for the administrator
+export PS1="\[\e[${colour}m\]debloat\[\e[0m\] \w > "
+unset colour
+export LANG=C.UTF-8
+export XDG_DATA_DIRS=$HOME/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/share
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+
+# One message bus per user, which apps use to talk to each other.
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+# Logins can happen at the same moment; only the one that makes the folder starts it.
+mkdir "$XDG_RUNTIME_DIR/bus.started" 2>/dev/null &&
+    dbus-daemon --session --fork --nopidfile --address="$DBUS_SESSION_BUS_ADDRESS"
+
+# Logging in on the main screen starts the desktop. Logging out of it logs out.
+if [ "$(tty)" = /dev/tty1 ] && [ "$(id -u)" != 0 ] && [ -z "$WAYLAND_DISPLAY" ]; then
+    start-desktop && exit
+fi
+
+printf '\n\033[94m  D E B L O A T\033[0m   Linux %s\n' "$(uname -r)"
+printf '  %s MB of memory in use\n' "$(free -m | awk '/^Mem/ {print $3}')"
+if [ -e /run/try ]; then
+    echo "  You are trying Debloat. Nothing is saved."
+    echo "  To keep it, search for Install Debloat."
+elif ! grep -q ' /data ' /proc/mounts; then
+    echo "  Nothing is saved yet. Type setup to change that."
+fi
+echo

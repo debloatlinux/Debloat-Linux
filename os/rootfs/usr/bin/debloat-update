@@ -1,0 +1,12 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# debloat-update ACTION: ask the system to look for, get or undo an update of Debloat itself.
+# Without an action, show how things are.
+case $1 in
+    check|fetch|cancel|later|skip|back|working|always|never)
+        [ -p /run/update ] || { echo "Updates are off here."; exit 1; }
+        echo "$1" > /run/update ;;
+    "") cat /run/update.json && echo ;;
+    *) echo "Use: debloat-update [check|fetch|cancel|later|skip|back|always|never]"; exit 2 ;;
+esac

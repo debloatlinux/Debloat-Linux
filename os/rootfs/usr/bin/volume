@@ -1,0 +1,16 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# volume [up | down | mute | 0-100]: change the volume, then say what it is.
+speakers=@DEFAULT_AUDIO_SINK@
+case $1 in
+    "") ;;
+    up) wpctl set-mute $speakers 0 && wpctl set-volume -l 1 $speakers 5%+ ;;
+    down) wpctl set-volume $speakers 5%- ;;
+    mute) wpctl set-mute $speakers toggle ;;
+    *[!0-9]*) echo "Use: volume, volume up, volume down, volume mute, or volume 0 to 100"; exit 2 ;;
+    *) wpctl set-volume -l 1 $speakers "$1%" ;;
+esac
+# The search menu watches this file, so its slider follows the volume keys.
+wpctl get-volume $speakers | awk '{printf "%d%s\n", $2 * 100 + 0.5, /MUTED/ ? " muted" : ""}' |
+    tee "$XDG_RUNTIME_DIR/volume"

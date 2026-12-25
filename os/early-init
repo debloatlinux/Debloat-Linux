@@ -1,0 +1,61 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# Runs from memory before the real system: finds the Debloat disc or USB stick,
+# opens the compressed system on it, and hands over to init.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t devtmpfs dev /dev
+exec </dev/console >/dev/console 2>&1
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+
+# When a new version can't even start, let GRUB go back to the old one.
+give_up() {
+    echo "$*"
+    if grep -qw debloat.trial /proc/cmdline; then
+        echo "Going back to the version you had."
+        sleep 5
+        reboot -f
+    fi
+    exec sh
+}
+
+# An installed Debloat says exactly which partition it is on.
+system=$(sed -n 's/.*debloat\.system=\([^ ]*\).*/\1/p' /proc/cmdline)
+if [ -n "$system" ]; then system=UUID=$system; else system=LABEL=DEBLOAT; fi
+tries=0
+until medium=$(findfs $system 2>/dev/null) &&
+      { mount -t iso9660 -o ro "$medium" /medium || mount -t vfat -o ro "$medium" /medium; } 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ $tries = 200 ]; then
+        give_up "Debloat could not find the disc, stick or disk it started from."
+    fi
+    usleep 100000
+done
+
+# Which of the two versions on the disk this is.
+from=/medium/$(sed -n 's/.*debloat\.slot=\([ab]\).*/\1/p' /proc/cmdline)
+
+# NVIDIA's driver is an add-on, laid over the system only on computers with such a card.
+layers=/system
+has_nvidia() {
+    grep -qw debloat.nvidia /proc/cmdline && return   # for tests
+    for device in /sys/bus/pci/devices/*; do
+        [ "$(cat "$device/vendor")" = 0x10de ] || continue
+        case $(cat "$device/class") in 0x03*) return 0 ;; esac
+    done
+    return 1
+}
+if [ -e $from/nvidia.sfs ] && ! grep -qw debloat.basic /proc/cmdline && has_nvidia; then
+    mkdir /nvidia && mount -t squashfs -o ro,loop $from/nvidia.sfs /nvidia && layers=/nvidia:/system
+fi
+
+# The system is read-only. Changes go to memory unless a data disk is set up.
+mount -t squashfs -o ro,loop $from/debloat.sfs /system &&
+    mount -t tmpfs -o mode=0755 changes /changes &&
+    mkdir /changes/upper /changes/work &&
+    mount -t overlay -o lowerdir=$layers,upperdir=/changes/upper,workdir=/changes/work debloat /new ||
+    give_up "The Debloat system image could not be opened."
+
+umount /sys /proc
+exec switch_root /new /init

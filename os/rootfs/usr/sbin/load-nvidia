@@ -1,0 +1,27 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# Start NVIDIA's driver, if its add-on is here. If it does not find a card it can use,
+# the basic picture that was already on screen stays.
+modules=/usr/lib/debloat/nvidia
+[ -d $modules ] || exit 0
+
+insmod $modules/nvidia.ko || exit 1
+insmod $modules/nvidia-modeset.ko &&
+    insmod $modules/nvidia-drm.ko modeset=1 fbdev=1 || exit 1
+insmod $modules/nvidia-uvm.ko   # for apps that calculate on the graphics card
+
+# The driver does not make these itself. Apps need them to reach the card.
+number() { awk -v name="$1" '$2 == name {print $1; exit}' /proc/devices; }
+main=$(number nvidia); main=${main:-$(number nvidia-frontend)}; main=${main:-195}
+mknod -m 666 /dev/nvidiactl c "$main" 255
+mknod -m 666 /dev/nvidia-modeset c "$main" 254
+card=0
+for info in /proc/driver/nvidia/gpus/*/information; do
+    [ -e "$info" ] || continue
+    mknod -m 666 /dev/nvidia$card c "$main" $card
+    card=$((card + 1))
+done
+uvm=$(number nvidia-uvm)
+[ -z "$uvm" ] || { mknod -m 666 /dev/nvidia-uvm c "$uvm" 0; mknod -m 666 /dev/nvidia-uvm-tools c "$uvm" 1; }
+exit 0

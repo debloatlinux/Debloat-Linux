@@ -1,0 +1,96 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# Create an account and a disk to keep files on. Only ever uses an empty disk.
+
+stop() { echo "$*"; exit 1; }
+
+[ ! -e /run/try ] || stop "You are only trying Debloat, so nothing is saved and setup is off."
+[ "$(id -u)" = 0 ] || stop "Run this as the administrator: type su first."
+grep -qE '^[^:]+:[^:]*:[1-9][0-9]{3}:' /etc/passwd && stop "Debloat is already set up."
+
+# Prints why a disk may not be used, or nothing if it is completely empty.
+why_not() {
+    for part in /sys/block/"$1"/"$1"*/partition; do
+        [ ! -e "$part" ] || { echo "has partitions"; return; }
+    done
+    [ -z "$(blkid "/dev/$1")" ] || { echo "has files on it"; return; }
+    # Partition tables and filesystems leave marks at the start and the end.
+    sectors=$(cat "/sys/block/$1/size")
+    used=$( { dd if="/dev/$1" bs=1M count=16
+              dd if="/dev/$1" bs=512 skip=$((sectors - 2048)); } 2>/dev/null |
+            tr -d '\000' | head -c 1 | wc -c)
+    [ "$used" = 0 ] || echo "is not empty"
+}
+
+disk=
+if ! grep -q ' /data ' /proc/mounts; then
+    echo "Disks:"
+    for path in /sys/block/*; do
+        name=${path##*/}
+        case $name in loop*|ram*|zram*|sr*|fd*|dm-*|md*) continue ;; esac
+        [ "$(cat "$path/ro")" = 0 ] || continue
+        megabytes=$(($(cat "$path/size") / 2048))
+        [ $megabytes -ge 256 ] || continue
+        reason=$(why_not "$name")
+        echo "  $name  $megabytes MB  $(cat "$path/device/model" 2>/dev/null)  ${reason:-empty}"
+        [ -n "$reason" ] || empty="$empty $name"
+    done
+    [ -n "$empty" ] || stop "There is no empty disk to use. Nothing was changed."
+    printf 'Which empty disk should keep your files? '
+    read -r disk
+    case " $empty " in
+        *" $disk "*) [ -n "$disk" ] || stop "Nothing was changed." ;;
+        *) stop "'$disk' is not one of the empty disks. Nothing was changed." ;;
+    esac
+fi
+
+while :; do
+    printf 'Your username: '
+    read -r user || exit 1
+    if ! echo "$user" | grep -qE '^[a-z][a-z0-9_-]{0,30}$'; then
+        echo "Use lowercase letters, numbers, - and _, starting with a letter."
+    elif grep -q "^$user:" /etc/passwd /etc/group; then
+        echo "That name is used by the system."
+    else
+        break
+    fi
+done
+while :; do
+    printf 'Password: ';       read -rs password || exit 1; echo
+    printf 'Password again: '; read -rs again || exit 1; echo
+    if [ -z "$password" ]; then echo "The password cannot be empty."
+    elif [ "$password" != "$again" ]; then echo "Those did not match."
+    else break; fi
+done
+printf '%s\n%s' "May Debloat ask once a week whether there is a new version? The update server then sees your" \
+    "internet address. Either way, nothing is ever installed unless you say so. (y/n) "
+read -r weekly
+case $weekly in [yY]*) weekly=always ;; *) weekly=never ;; esac
+when=$(python3 /usr/lib/debloat/clock.py ask) || exit 1
+
+if [ -n "$disk" ]; then
+    reason=$(why_not "$disk")   # in case it changed while we were asking
+    [ -z "$reason" ] || stop "$disk $reason. Nothing was changed."
+    echo "Preparing $disk..."
+    mke2fs -q -t ext4 -O encrypt -L debloat-data "/dev/$disk" </dev/null || stop "Could not prepare $disk."
+    mount-data "/dev/$disk" || stop "Could not open $disk."
+fi
+
+adduser -D -s /bin/sh "$user" >/dev/null || stop "Could not create the account."
+chmod 700 "/home/$user"
+make-runtime-dirs
+[ ! -d /data/etc ] || python3 /usr/lib/debloat/update.py $weekly
+python3 /usr/lib/debloat/clock.py set $when
+# One password for both, so the first user can administer the computer with su.
+printf '%s:%s\nroot:%s\n' "$user" "$password" "$password" | chpasswd -c sha512 >/dev/null ||
+    { deluser "$user"; stop "Could not set the password."; }
+if [ -n "$disk" ]; then
+    code=$(printf '%s\n' "$password" | python3 /usr/lib/debloat/vault.py create "$user") &&
+        printf '\nYour recovery code: %s\n' "$code" && echo "Write it down. If you ever forget your" \
+        "password, only this code can bring back the sign-ins and settings of your apps."
+    python3 /usr/lib/debloat/vault.py serve >/run/vault.log 2>&1 </dev/null &
+fi
+sync
+echo "Done. This computer is yours, and Debloat works for you."
+echo "Type exit, then log in as $user."

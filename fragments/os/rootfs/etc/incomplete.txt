@@ -1,0 +1,15 @@
+nsswitch.conf, first 2 of 3 lines:
+passwd: files
+group: files
+
+passwd, first 2 of 3 lines:
+root:x:0:0:Administrator:/root:/bin/sh
+messagebus:x:100:100:Message bus:/:/bin/false
+
+shadow, first 2 of 3 lines:
+root:!:20000:0:99999:7:::
+messagebus:!:20000:0:99999:7:::
+
+xdg/foot/foot.ini, first 2 of 12 lines:
+font=JetBrains Mono:size=11
+term=xterm-256color

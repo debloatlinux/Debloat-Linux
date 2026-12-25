@@ -1,0 +1,76 @@
+##### 2026-12-24T02:55:16.135Z lines 1-75
+#!/usr/bin/env python3
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+"""Fetch a ghost app inside Debloat, restart, and turn it back into a ghost.
+
+Downloads Discord and its runtime into a throwaway virtual disk.
+usage: test_apps.py ISO
+"""
+import http.server
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from test import PROMPT, Machine
+from test_storage import GIB, PASSWORD, USER, Report, log_in, new_disk, power_off, prepare
+
+DISCORD = "com.discordapp.Discord"
+
+
+def untrusted_server():
+    """An HTTPS server with a certificate nobody vouches for. Returns its port."""
+    folder = Path(tempfile.mkdtemp())
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                    "-subj", "/CN=10.0.2.2", "-addext", "subjectAltName=IP:10.0.2.2",
+                    "-keyout", folder / "key", "-out", folder / "cert"],
+                   check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(folder / "cert", folder / "key")
+    server = http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server.server_port
+
+
+def main(iso):
+    report, disk = Report("ghost apps inside Debloat"), new_disk(size=8 * GIB)
+    expect = report.expect
+    port = untrusted_server()
+
+    def boot(nic):
+        return Machine(iso, "uefi", nic, False, None, disk, 1536)
+
+    machine = boot("virtio-net-pci")
+    try:
+        prepare(machine)
+        machine.send("setup")
+        for question, answer in (("keep your files? ", "vda"), ("username: ", USER),
+                                 ("Password: ", PASSWORD), ("again: ", PASSWORD), ("(y/n) ", "n")):
+            machine.wait_for(question, 20)
+            machine.send(answer)
+        machine.wait_for("Done.", 60)
+        machine.wait_for(PROMPT, 10)
+        machine.send("exit")
+        log_in(machine)
+        prepare(machine)
+
+        refused = machine.run(f"python3 -c 'import urllib.request as u; u.urlopen(\"https://10.0.2.2:{port}\")'"
+                              " 2>&1 | tail -n 1", 30)
+        expect("untrusted HTTPS server is refused", "CERTIFICATE_VERIFY_FAILED" in refused, refused)
+        insecure = machine.run("wget -qO- https://example.com 2>&1 | head -n 1", 30)
+        expect("wget refuses HTTPS it cannot verify", "<" not in insecure and insecure, insecure)
+
+        found = machine.run("debloat search disc | head -n 1", 60)
+        expect("search finds the ghost", DISCORD in found, found)
+        expect("nothing is installed yet", "ghosts" in (o := machine.run("debloat list", 30)), o)
+
+        started = time.time()
+        opened = machine.run("debloat open Discord", 280)
+        expect("Discord is fetched", "is ready, but it needs a desktop" in opened,
+               f"{time.time() - started:.0f}s; " + opened[-400:].split("\n")[-1])
+        expect("Discord is on disk", (o := machine.run("debloat list", 30)) == DISCORD, o)

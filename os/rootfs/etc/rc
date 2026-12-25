@@ -1,0 +1,90 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# Runs once at boot, before the shells start.
+
+# Set up screens, keyboards and mice as they appear.
+systemd-udevd --daemon >/dev/null 2>&1
+udevadm trigger --action=add >/dev/null 2>&1
+
+load-nvidia >/run/nvidia.log 2>&1
+
+# Look for the data disk. Disks can take a moment to appear, so keep looking
+# until the computer has been up for 3 seconds. An installed Debloat says which one it is,
+# and gets longer. "Try Debloat" saves nothing, so it leaves the disk alone.
+# Disks show up whenever they feel like it. So we wait. Computers do three billion things a
+# second, and we stand here in a loop, waiting, like idiots at a bus stop.
+want=LABEL=debloat-data patience=3
+data=$(sed -n 's/.*debloat\.data=\([^ ]*\).*/\1/p' /proc/cmdline)
+[ -z "$data" ] || { want=UUID=$data; patience=30; }
+! grep -qw debloat.try /proc/cmdline || want=
+disk=
+while [ -n "$want" ] && ! disk=$(findfs $want 2>/dev/null); do
+    read -r uptime _ < /proc/uptime
+    [ "${uptime%.*}" -lt $patience ] || break
+    usleep 100000
+done
+[ -z "$disk" ] || mount-data "$disk" ||
+    echo "Your data disk ($disk) could not be opened. Nothing will be saved."
+[ -z "$data" ] || [ -n "$disk" ] || [ -z "$want" ] ||
+    echo "The disk with your files could not be found. Nothing will be saved."
+
+# Windows keeps the clock inside the computer on local time. If this one does, read it that way.
+! grep -qs local /etc/clock || hwclock -s -l
+
+# Keeps the folders of apps encrypted while they are closed.
+[ ! -d /data/vault ] || python3 /usr/lib/debloat/vault.py serve >/run/vault.log 2>&1 </dev/null &
+
+hostname -F /etc/hostname
+[ -s /etc/machine-id ] || tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+# Started with "Try Debloat": log in a guest, who needs no password. Nothing is saved,
+# except a report of what works, on the stick or partition Debloat started from.
+if grep -qw debloat.try /proc/cmdline && ! grep -q ' /data ' /proc/mounts; then
+    adduser -D -s /bin/sh guest >/dev/null && touch /run/try
+    passwd -d root >/dev/null 2>&1   # so the guest can start the installer
+    (for wait in 12 30 120; do sleep $wait; hardware-report; done) >/dev/null 2>&1 </dev/null &
+fi
+make-runtime-dirs
+mkdir -m 1777 /tmp/.X11-unix
+seatd -g video >/run/seatd.log 2>&1 </dev/null &   # lends the screen to whoever is logged in
+
+# Lets anyone using the computer turn it off, through the power command.
+mkfifo -m 622 /run/power
+while :; do
+    read -r action < /run/power
+    [ ! -e /run/try ] || timeout 15 hardware-report
+    case $action in off) poweroff ;; restart) reboot ;; esac
+done >/dev/null 2>&1 &
+
+mkdir -p /run/dbus && dbus-daemon --system --fork   # lets system services and apps talk
+ip link set lo up
+
+# Updates of Debloat itself. Anyone here may ask for one; looking for one without being asked
+# only happens if that was allowed during setup.
+if [ -d /data/etc ] && grep -q 'debloat\.slot=' /proc/cmdline; then
+    python3 /usr/lib/debloat/update.py boot 2>/run/update.log
+    mkfifo -m 622 /run/update
+    (while :; do
+        read -r action < /run/update
+        case $action in
+            check|fetch|cancel|later|skip|back|working|always|never)
+                python3 /usr/lib/debloat/update.py "$action" ;;
+        esac
+    done) >>/run/update.log 2>&1 </dev/null &
+    (sleep 120
+     while :; do
+        ! grep -q '"check": "weekly"' /data/updates/state.json || python3 /usr/lib/debloat/update.py weekly
+        sleep 21600
+    done) >>/run/update.log 2>&1 </dev/null &
+fi
+
+# Ask for an address on every wired port. This runs in the background, so boot
+# never waits for the network, and keeps trying if a cable is plugged in later.
+for port in /sys/class/net/*; do
+    [ -e "$port/device" ] && [ ! -e "$port/wireless" ] || continue
+    name=${port##*/}
+    ip link set "$name" up
+    # Real ports take a few seconds to connect, so ask often rather than give up for 20 seconds.
+    udhcpc -b -S -t 3 -T 2 -A 2 -i "$name" -x "hostname:$(hostname)" -s /etc/udhcpc.script \
+        >/dev/null 2>&1 </dev/null &
+done

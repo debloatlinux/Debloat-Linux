@@ -1,0 +1,24 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# What init runs on each console: a login once someone has an account,
+# or a plain administrator shell on a system that is not set up yet.
+
+# Let the sound programs run ahead of the rest, so music never stutters.
+ulimit -r 88
+ulimit -e 31
+
+if [ -e /run/try ] && [ "$(tty)" = /dev/tty1 ]; then
+    exec login -f guest
+fi
+if grep -qE '^[^:]+:[^:]*:[1-9][0-9]{3}:' /etc/passwd; then
+    # Logging in also unlocks the vault. If that program itself breaks, the plain login still works.
+    if [ -d /data/vault ] && user=$(python3 /usr/lib/debloat/vault.py login) && [ -n "$user" ]; then
+        [ ! -e /run/update-trial ] || [ "$(tty)" != /dev/tty1 ] || python3 /usr/lib/debloat/update.py trial
+        login -f "$user"
+        python3 /usr/lib/debloat/vault.py lock "$user"
+        exit
+    fi
+    exec login
+fi
+exec sh -l

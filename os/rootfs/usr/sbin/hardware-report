@@ -1,0 +1,52 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# Write what works on this computer to report.txt, on the USB stick or partition Debloat
+# started from. It never writes anywhere else. A disc cannot be written to, so it is skipped.
+exec 9>/run/report.lock; flock 9   # one at a time
+medium=$(findfs LABEL=DEBLOAT) && mkdir -p /run/medium &&
+    mount -t vfat -o ro "$medium" /run/medium 2>/dev/null || exit 0
+# The system is already using it read-only, so it has to be switched over, not opened afresh.
+mount -o remount,rw /run/medium || { umount /run/medium; exit 1; }
+
+title() { printf '\n## %s\n' "$*"; }
+{
+    echo "Debloat hardware report, $(cut -d. -f1 /proc/uptime) seconds after starting"
+    uname -a; cat /proc/cmdline
+    grep -m1 'model name' /proc/cpuinfo; free -m
+    title "Screen"
+    ls /dev/dri; cat /sys/class/graphics/fb0/virtual_size
+    grep -H . /sys/class/drm/*/status /sys/class/drm/*/modes
+    title "NVIDIA"
+    cat /run/nvidia.log /proc/driver/nvidia/version /proc/driver/nvidia/gpus/*/information
+    ls -l /dev/nvidia*
+    for card in /sys/class/drm/card[0-9]; do echo "${card##*/}: $(readlink "$card/device/driver")"; done
+    [ ! -e /usr/bin/nvidia-smi ] || timeout 10 nvidia-smi
+    grep -h . /proc/asound/card*/eld* | grep -E 'monitor_present|eld_valid|monitor_name'
+    title "Devices: address, class, maker:model, driver"
+    for device in /sys/bus/pci/devices/*; do
+        driver=$(readlink "$device/driver")
+        echo "${device##*/} $(cat "$device/class") $(cat "$device/vendor"):$(cat "$device/device") ${driver##*/}"
+    done
+    title "Keyboards, mice and other input"
+    grep '^N:' /proc/bus/input/devices
+    title "Network"
+    ip addr; ip route; cat /etc/resolv.conf
+    grep -H . /sys/class/net/*/carrier /sys/class/net/*/speed
+    timeout 5 nslookup dl.flathub.org
+    title "App list"
+    ls -l /home/guest/.cache/debloat
+    title "Sound"
+    cat /proc/asound/cards
+    su guest -c 'XDG_RUNTIME_DIR=/run/user/1000 pactl list short sinks; XDG_RUNTIME_DIR=/run/user/1000 pactl list short sources'
+    title "Programs"
+    ps -o user,pid,args | grep -v '\['
+    for log in desktop-nvidia desktop sound; do title "$log.log"; head -n 200 /run/user/1000/$log.log; done
+    title "Kernel messages"
+    dmesg
+} > /run/medium/report.new 2>&1
+sync
+mv /run/medium/report.new /run/medium/report.txt
+sync
+mount -o remount,ro /run/medium
+umount /run/medium

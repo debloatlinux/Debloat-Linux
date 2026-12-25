@@ -1,0 +1,5 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# Choose which city's time to show.
+exec python3 /usr/lib/debloat/clock.py

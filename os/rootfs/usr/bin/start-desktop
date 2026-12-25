@@ -1,0 +1,54 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# Start the desktop on this screen. Runs by itself when a user logs in on the main screen.
+tries=0
+until [ -S /run/seatd.sock ] && ls /dev/dri/card* >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    [ $tries -lt 50 ] || { echo "No screen the desktop can use was found."; exit 1; }
+    usleep 100000
+done
+
+# Sound, for as long as this person is logged in. The first program mixes it, the second
+# picks speakers and remembers volumes, and the third is what most apps know how to talk to.
+exec 3>"$XDG_RUNTIME_DIR/sound.log"
+pipewire >&3 2>&3 & sound=$!
+tries=0
+until [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] || [ $tries = 20 ]; do
+    tries=$((tries + 1))
+    usleep 100000
+done
+wireplumber >&3 2>&3 & sound="$sound $!"
+pipewire-pulse >&3 2>&3 & sound="$sound $!"
+exec 3>&-
+trap 'kill $sound 2>/dev/null' EXIT
+# Only sound may go ahead of everything else, so give that right up before starting apps.
+ulimit -r 0
+ulimit -e 0
+
+python3 /usr/lib/debloat/theme.py > "$XDG_RUNTIME_DIR/theme" 2>/dev/null
+export LIBSEAT_BACKEND=seatd
+# The search menu always draws with the processor, which keeps it small.
+export GSK_RENDERER=cairo GTK_A11Y=none
+[ ! -e /run/try ] || export DEBLOAT_LOG=1   # more detail for the hardware report
+[ ! -s /etc/keyboard ] || export XKB_DEFAULT_LAYOUT="$(cat /etc/keyboard)"
+
+# Draw with an NVIDIA card if its driver is running. If that goes wrong, or there is no
+# such card, draw with the processor, which works on every computer.
+# One card. It is ONE CARD. Linux shows two. The first one is a lie, BusyBox readlink only reads
+# one at a time, and that is how an NVIDIA card sat there idle while the processor drew every pixel
+# by hand.
+nvidia=
+for card in /sys/class/drm/card[0-9]; do
+    case $(readlink "$card/device/driver") in */nvidia) nvidia=/dev/dri/${card##*/} ;; esac
+done
+if [ -n "$nvidia" ]; then
+    # The mouse pointer is drawn like everything else: the card's own is less dependable.
+    WLR_DRM_DEVICES=$nvidia WLR_RENDERER=gles2 WLR_NO_HARDWARE_CURSORS=1 \
+        debloat-desktop 2>"$XDG_RUNTIME_DIR/desktop.log" && exit 0
+    mv "$XDG_RUNTIME_DIR/desktop.log" "$XDG_RUNTIME_DIR/desktop-nvidia.log"
+fi
+WLR_RENDERER=pixman debloat-desktop 2>"$XDG_RUNTIME_DIR/desktop.log" ||
+    { echo "The desktop stopped unexpectedly:"; tail -n 5 "$XDG_RUNTIME_DIR/desktop.log"
+      [ ! -e /run/update-trial ] || echo "This version is new. Type power restart to go back to the one you had."
+      exit 1; }

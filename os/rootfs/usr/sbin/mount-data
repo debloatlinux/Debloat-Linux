@@ -1,0 +1,28 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# mount-data DISK: put the user's files, settings and accounts in place.
+# The system image stays as it is; changes to /etc are layered on top of it.
+disk=$1
+
+e2fsck -p "$disk" >/run/disk-check.log 2>&1
+[ $? -lt 4 ] || exit 1   # 0 is clean, 1 and 2 mean problems were repaired
+
+mkdir -p /data
+mount -t ext4 -o noatime,nosuid,nodev "$disk" /data || exit 1
+mkdir -p /data/etc /data/.etc-work /data/home /data/var /data/root
+chmod 700 /data/root
+[ -e /data/var/lib ] || cp -a /var/. /data/var/   # first use: start from the system's copy
+# The saved user list hides the system's own, so carry over any system accounts
+# that a newer version of Debloat has added.
+for file in passwd shadow group; do
+    [ -e /data/etc/$file ] || continue
+    while IFS= read -r line; do
+        grep -q "^${line%%:*}:" /data/etc/$file || echo "$line" >> /data/etc/$file
+    done < /etc/$file
+done
+
+mount -t overlay -o lowerdir=/etc,upperdir=/data/etc,workdir=/data/.etc-work overlay /etc &&
+    mount -o bind /data/home /home &&
+    mount -o bind /data/var /var &&
+    mount -o bind /data/root /root

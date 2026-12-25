@@ -1,0 +1,23 @@
+
+       _
+      / )      THIS COMPUTER IS YOURS
+  .--' /       Debloat works for you, never the other way around.
+ (  o  |
+  `--. /
+     )/
+
+  Debloat never
+    * asks for an online account
+    * shows you ads, or puts apps here you didn't open
+    * reports what you do to us or anyone else
+    * restarts, or installs an update, without you saying so
+    * brings back something you removed
+
+  You always can
+    * do anything on it: your password is also the administrator's (su)
+    * turn any app back into a ghost: right-click it in search
+    * read the code, change it, and share your version (GPLv3)
+
+  Being honest: apps and their icons come from Flathub, so it sees those
+  downloads. If you allowed a weekly look for updates, that server sees
+  your address too. What an app does is up to its makers.

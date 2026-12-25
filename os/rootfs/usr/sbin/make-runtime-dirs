@@ -1,0 +1,15 @@
+#!/bin/sh
+# Copyright (C) 2026 The Debloat Project
+# SPDX-License-Identifier: GPL-3.0-only
+# Give root and every real user a private folder for sockets, cleared at each boot,
+# and let real users use the screen and sound.
+mkdir -p /run/user
+while IFS=: read -r name _ uid gid _; do
+    [ "$uid" = 0 ] || { [ "$uid" -ge 1000 ] && [ "$uid" -lt 10000 ]; } || continue
+    mkdir -p -m 700 "/run/user/$uid"
+    chown "$uid:$gid" "/run/user/$uid"
+    [ "$uid" != 0 ] || continue
+    for group in video audio render; do
+        id -nG "$name" | grep -qw $group || addgroup "$name" $group
+    done
+done < /etc/passwd
